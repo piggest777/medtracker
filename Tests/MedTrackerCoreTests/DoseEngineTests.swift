@@ -174,6 +174,112 @@ struct DoseEngineTests {
     }
 
     @Test(arguments: [
+        (Weekday.allCases, 2),
+        ([.monday], 2),
+        ([.monday, .wednesday, .friday], 6),
+        (Array(Weekday.allCases.dropLast()), 12),
+        ([], 0)
+    ])
+    func notificationRequestCountMatchesSchedule(weekdays: [Weekday], expectedCount: Int) {
+        let medication = Medication(name: "Example", times: [.init(hour: 8, minute: 0), .init(hour: 18, minute: 0)],
+                                    effectiveFrom: date(), weekdays: Set(weekdays))
+
+        #expect(medication.notificationRequestCount == expectedCount)
+    }
+
+    @Test(arguments: [
+        (Weekday.allCases, 60),
+        ([.monday, .wednesday, .friday], 20),
+        (Array(Weekday.allCases.dropLast()), 10)
+    ])
+    func exactlySixtyNotificationRequestsAreAccepted(weekdays: [Weekday], timeCount: Int) throws {
+        var state = TrackerState(now: date())
+        let times = (0..<timeCount).map { DailyTime(hour: $0 / 60, minute: $0 % 60) }
+        let medication = Medication(name: "Example", times: times, effectiveFrom: date(), weekdays: Set(weekdays))
+
+        try DoseEngine.upsert(medication, in: &state, now: date(), calendar: calendar)
+
+        let saved = try #require(state.medications.first)
+        #expect(saved.notificationRequestCount == 60)
+    }
+
+    @Test(arguments: [
+        (Weekday.allCases, 59, [.monday, .wednesday], 1),
+        ([.monday, .wednesday, .friday], 19, Weekday.allCases, 4)
+    ])
+    func sixtyOneRequestsAcrossDailyAndWeeklySchedulesAreRejected(
+        existingWeekdays: [Weekday], existingTimeCount: Int, addedWeekdays: [Weekday], addedTimeCount: Int
+    ) throws {
+        var state = TrackerState(now: date())
+        let existing = Medication(name: "Existing", times: (0..<existingTimeCount).map { .init(hour: 0, minute: $0) },
+                                  effectiveFrom: date(), weekdays: Set(existingWeekdays))
+        try DoseEngine.upsert(existing, in: &state, now: date(), calendar: calendar)
+        let medicationsBefore = state.medications
+        let occurrencesBefore = state.occurrences
+        let added = Medication(name: "Added", times: (0..<addedTimeCount).map { .init(hour: 8, minute: $0) },
+                               effectiveFrom: date(), weekdays: Set(addedWeekdays))
+
+        do {
+            try DoseEngine.upsert(added, in: &state, now: date(11), calendar: calendar)
+            Issue.record("Expected the 61-request schedule to be rejected")
+        } catch TrackerError.tooManyReminders {}
+
+        #expect(state.medications == medicationsBefore)
+        #expect(state.occurrences == occurrencesBefore)
+        #expect(state.lastReconciledAt == date())
+    }
+
+    @Test
+    func editingMedicationReplacesItsRequestCount() throws {
+        var state = TrackerState(now: date())
+        _ = try add(&state, name: "Other", times: (0..<57).map { .init(hour: 0, minute: $0) })
+        var medication = try add(&state)
+        medication.weekdays = [.monday, .wednesday, .friday]
+
+        try DoseEngine.upsert(medication, in: &state, now: date(), calendar: calendar)
+
+        #expect(state.medications.count == 2)
+        #expect(state.medications.reduce(0) { $0 + $1.notificationRequestCount } == 60)
+
+        let medicationsBefore = state.medications
+        medication.weekdays.insert(.saturday)
+        do {
+            try DoseEngine.upsert(medication, in: &state, now: date(), calendar: calendar)
+            Issue.record("Expected the edit exceeding 60 requests to be rejected")
+        } catch TrackerError.tooManyReminders {}
+        #expect(state.medications == medicationsBefore)
+    }
+
+    @Test
+    func duplicateTimesAreRemovedBeforeCheckingWeeklyRequestBudget() throws {
+        var state = TrackerState(now: date())
+        _ = try add(&state, name: "Other", times: (0..<57).map { .init(hour: 0, minute: $0) })
+        let medication = Medication(name: "Weekly", times: Array(repeating: .init(hour: 8, minute: 0), count: 30),
+                                    effectiveFrom: date(), weekdays: [.monday, .wednesday, .friday])
+
+        try DoseEngine.upsert(medication, in: &state, now: date(), calendar: calendar)
+
+        let saved = try #require(state.medications.first { $0.id == medication.id })
+        #expect(saved.times == [.init(hour: 8, minute: 0)])
+        #expect(state.medications.reduce(0) { $0 + $1.notificationRequestCount } == 60)
+    }
+
+    @Test
+    func emptyWeekdaySelectionIsRejected() throws {
+        var state = TrackerState(now: date())
+        let medication = Medication(name: "Example", times: [.init(hour: 8, minute: 0)],
+                                    effectiveFrom: date(), weekdays: [])
+
+        do {
+            try DoseEngine.upsert(medication, in: &state, now: date(), calendar: calendar)
+            Issue.record("Expected a medication without selected weekdays to be rejected")
+        } catch TrackerError.invalidMedication {}
+
+        #expect(state.medications.isEmpty)
+        #expect(state.occurrences.isEmpty)
+    }
+
+    @Test(arguments: [
         (12, ["2026-10-12"]),
         (13, ["2026-10-12"]),
         (14, ["2026-10-12", "2026-10-14"])

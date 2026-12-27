@@ -25,6 +25,11 @@ struct Medication: Codable, Identifiable, Equatable {
     var times: [DailyTime]
     var effectiveFrom: Date
     var weekdays: Set<Weekday> = Set(Weekday.allCases)
+
+    var notificationRequestCount: Int {
+        let requestsPerTime = weekdays == Set(Weekday.allCases) ? 1 : weekdays.count
+        return times.count * requestsPerTime
+    }
 }
 
 enum DoseOutcome: String, Codable, CaseIterable {
@@ -74,8 +79,8 @@ enum TrackerError: LocalizedError {
     case invalidMedication, tooManyReminders, unavailableContainer, unsupportedSchema
     var errorDescription: String? {
         switch self {
-        case .invalidMedication: return "Enter a medication name and at least one valid daily time."
-        case .tooManyReminders: return "This version supports up to 60 daily medication reminders."
+        case .invalidMedication: return "Enter a medication name, at least one valid reminder time, and at least one weekday."
+        case .tooManyReminders: return "This version supports up to 60 scheduled reminders. Reduce reminder times or selected weekdays."
         case .unavailableContainer: return "The shared App Group is unavailable. Check signing and App Group configuration in all targets."
         case .unsupportedSchema: return "This data was saved by a newer version of MedTracker. Update the app before continuing."
         }

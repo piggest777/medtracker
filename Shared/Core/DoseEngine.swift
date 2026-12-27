@@ -75,15 +75,16 @@ enum DoseEngine {
     static func upsert(_ medication: Medication, in state: inout TrackerState, now: Date,
                        calendar: Calendar = .current) throws {
         guard !medication.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !medication.times.isEmpty, medication.times.allSatisfy(\.isValid) else {
+              !medication.times.isEmpty, medication.times.allSatisfy(\.isValid),
+              !medication.weekdays.isEmpty else {
             throw TrackerError.invalidMedication
         }
         var edited = medication
         edited.name = edited.name.trimmingCharacters(in: .whitespacesAndNewlines)
         edited.dose = edited.dose.trimmingCharacters(in: .whitespacesAndNewlines)
         edited.times = Array(Set(edited.times)).sorted()
-        let otherCount = state.medications.filter { $0.id != edited.id }.reduce(0) { $0 + $1.times.count }
-        guard otherCount + edited.times.count <= 60 else { throw TrackerError.tooManyReminders }
+        let otherCount = state.medications.filter { $0.id != edited.id }.reduce(0) { $0 + $1.notificationRequestCount }
+        guard otherCount + edited.notificationRequestCount <= 60 else { throw TrackerError.tooManyReminders }
         reconcile(&state, now: now, calendar: calendar)
         edited.effectiveFrom = now
         state.medications.removeAll { $0.id == edited.id }

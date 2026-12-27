@@ -11,7 +11,7 @@ struct MedicationsView: View {
             List {
                 if model.state.medications.isEmpty {
                     ContentUnavailableView("No medications yet", systemImage: "pills",
-                                           description: Text("Tap + to create your first daily schedule."))
+                                           description: Text("Tap + to create your first medication schedule."))
                 }
                 ForEach(model.state.medications) { medication in
                     Button { editing = medication } label: {
@@ -20,6 +20,8 @@ struct MedicationsView: View {
                             if !medication.dose.isEmpty { Text(medication.dose).foregroundStyle(.secondary) }
                             Text(medication.times.map { $0.formatted() }.joined(separator: " · "))
                                 .font(.subheadline).foregroundStyle(.teal)
+                            Text(medication.weekdays.scheduleSummary)
+                                .font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical, 5)
                     }
                     .swipeActions {
@@ -58,6 +60,7 @@ struct MedicationEditor: View {
     @State private var name: String
     @State private var dose: String
     @State private var times: [TimeEntry]
+    @State private var weekdays: Set<Weekday>
     @State private var validationError: String?
 
     struct TimeEntry: Identifiable {
@@ -69,6 +72,7 @@ struct MedicationEditor: View {
         self.medication = medication
         _name = State(initialValue: medication?.name ?? "")
         _dose = State(initialValue: medication?.dose ?? "")
+        _weekdays = State(initialValue: medication?.weekdays ?? Set(Weekday.allCases))
         let defaults = medication?.times ?? [DailyTime(hour: 8, minute: 0)]
         _times = State(initialValue: defaults.map {
             TimeEntry(date: DoseEngine.scheduledDate(on: Date(), time: $0, calendar: .current))
@@ -85,6 +89,19 @@ struct MedicationEditor: View {
                         .accessibilityIdentifier("medication.dose")
                 }
                 Section {
+                    WeekdayPicker(selection: $weekdays)
+                } header: {
+                    Text("Days")
+                } footer: {
+                    if weekdays.isEmpty {
+                        Text("Select at least one day.")
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("medication.weekdays.error")
+                    } else {
+                        Text(weekdays.scheduleSummary)
+                    }
+                }
+                Section {
                     ForEach($times) { $entry in
                         HStack {
                             DatePicker("Reminder time", selection: $entry.date, displayedComponents: .hourAndMinute)
@@ -95,10 +112,10 @@ struct MedicationEditor: View {
                             }
                         }
                     }
-                    Button("Add daily time", systemImage: "plus") {
+                    Button("Add reminder time", systemImage: "plus") {
                         times.append(TimeEntry(date: Calendar.current.date(byAdding: .hour, value: 1, to: times.last?.date ?? Date()) ?? Date()))
                     }
-                } header: { Text("Every day") } footer: {
+                } header: { Text("Reminder times") } footer: {
                     Text("Times follow this iPhone’s local time zone. Changes apply to future doses; already due reminders keep their original details.")
                 }
                 if let validationError { Section { Text(validationError).foregroundStyle(.red) } }
@@ -106,10 +123,13 @@ struct MedicationEditor: View {
             .navigationTitle(medication == nil ? "Add medication" : "Edit medication")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .accessibilityIdentifier("medication.cancel")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { await save() } }
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isWorking)
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || weekdays.isEmpty || model.isWorking)
                         .accessibilityIdentifier("medication.save")
                 }
             }
@@ -127,8 +147,68 @@ struct MedicationEditor: View {
             return
         }
         let edited = Medication(id: medication?.id ?? UUID(), name: name, dose: dose,
-                                times: dailyTimes.sorted(), effectiveFrom: Date())
+                                times: dailyTimes.sorted(), effectiveFrom: Date(), weekdays: weekdays)
         if await model.save(edited) { dismiss() }
+    }
+}
+
+private struct WeekdayPicker: View {
+    @Binding var selection: Set<Weekday>
+    @ScaledMetric(relativeTo: .subheadline) private var minimumButtonWidth = 70
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumButtonWidth), spacing: 8)], spacing: 8) {
+            ForEach(Weekday.displayOrder, id: \.rawValue) { weekday in
+                let isSelected = selection.contains(weekday)
+                Button {
+                    if isSelected {
+                        selection.remove(weekday)
+                    } else {
+                        selection.insert(weekday)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        if isSelected {
+                            Image(systemName: "checkmark").imageScale(.small)
+                        }
+                        Text(weekday.shortTitle)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(.primary)
+                    .background(isSelected ? Color.teal.opacity(0.18) : Color(.secondarySystemGroupedBackground),
+                                in: RoundedRectangle(cornerRadius: 10))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(isSelected ? Color.teal : Color.secondary.opacity(0.4), lineWidth: 1)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(weekday.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier("medication.weekday.\(weekday.rawValue)")
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private extension Weekday {
+    static var displayOrder: [Weekday] {
+        [.monday, .tuesday, .wednesday, .thursday, .friday, .saturday, .sunday]
+    }
+
+    var title: String { Calendar.current.weekdaySymbols[rawValue - 1] }
+    var shortTitle: String { Calendar.current.shortWeekdaySymbols[rawValue - 1] }
+}
+
+private extension Set where Element == Weekday {
+    var scheduleSummary: String {
+        if isEmpty { return String(localized: "No days selected") }
+        if self == Set(Weekday.allCases) { return String(localized: "Every day") }
+        return Weekday.displayOrder.filter { contains($0) }.map(\.shortTitle).joined(separator: " · ")
     }
 }
 

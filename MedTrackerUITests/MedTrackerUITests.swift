@@ -3,6 +3,103 @@ import UserNotifications
 
 final class MedTrackerUITests: XCTestCase {
     @MainActor
+    func testCompactWeekdaysValidateAndPersistThroughEditingAndRelaunch() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-ui-testing", "--seed-due-doses"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Medications"].waitForExistence(timeout: 10))
+        app.buttons["Medications"].tap()
+        app.buttons["medications.add"].tap()
+        let name = app.textFields["medication.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Weekly test medication")
+
+        let save = app.buttons["medication.save"]
+        for weekday in 1...7 {
+            let button = app.buttons["medication.weekday.\(weekday)"]
+            XCTAssertTrue(button.isSelected, "New medications should default to every day")
+            button.tap()
+        }
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(app.staticTexts["medication.weekdays.error"].exists)
+        let selectedDays: Set<Int> = [2, 4, 6]
+        for weekday in selectedDays.sorted() {
+            app.buttons["medication.weekday.\(weekday)"].tap()
+        }
+        XCTAssertTrue(save.isEnabled)
+        let compact = XCTAttachment(screenshot: app.screenshot())
+        compact.name = "Compact weekday selection"
+        compact.lifetime = .keepAlways
+        add(compact)
+        save.tap()
+
+        let row = app.buttons.containing(.staticText, identifier: "Weekly test medication").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        for weekday in 1...7 {
+            XCTAssertEqual(app.buttons["medication.weekday.\(weekday)"].isSelected, selectedDays.contains(weekday))
+        }
+
+        // Cancelling an edit must leave the saved selection intact.
+        app.buttons["medication.weekday.3"].tap()
+        app.buttons["medication.cancel"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["medication.weekday.3"].isSelected)
+        let dose = app.textFields["medication.dose"]
+        dose.tap()
+        dose.typeText("One tablet")
+        save.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Medications"].waitForExistence(timeout: 10))
+        app.buttons["Medications"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(dose.waitForExistence(timeout: 5))
+        XCTAssertEqual(dose.value as? String, "One tablet")
+        for weekday in 1...7 {
+            XCTAssertEqual(app.buttons["medication.weekday.\(weekday)"].isSelected, selectedDays.contains(weekday))
+        }
+    }
+
+    @MainActor
+    func testCompactWeekdaysRemainUsableWithAccessibilityText() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--reset-ui-testing", "--seed-due-doses",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Medications"].waitForExistence(timeout: 10))
+        app.buttons["Medications"].tap()
+        app.buttons["medications.add"].tap()
+        let monday = app.buttons["medication.weekday.2"]
+        XCTAssertTrue(monday.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(monday.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(monday.frame.height, 44)
+        monday.tap()
+        XCTAssertFalse(monday.isSelected)
+
+        let sunday = app.buttons["medication.weekday.1"]
+        for _ in 0..<5 {
+            if sunday.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(sunday.isHittable)
+        sunday.tap()
+        XCTAssertFalse(sunday.isSelected)
+        let large = XCTAttachment(screenshot: app.screenshot())
+        large.name = "Compact weekdays — accessibility text"
+        large.lifetime = .keepAlways
+        add(large)
+    }
+
+    @MainActor
     func testTestAlertSchedulingShowsConfirmation() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--reset-ui-testing", "--seed-due-doses"]
