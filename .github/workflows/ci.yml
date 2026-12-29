@@ -44,12 +44,31 @@ jobs:
           swift --version
           xcodebuild -version
 
+      - name: Prepare iOS simulator
+        run: |
+          simulator_id=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          devices = data["devices"].get("com.apple.CoreSimulator.SimRuntime.iOS-27-2", [])
+          matches = [device["udid"] for device in devices if device["name"] == "iPhone 17" and device["isAvailable"]]
+          if len(matches) != 1:
+              sys.exit(f"Expected one available iPhone 17 on iOS 27.2, found {len(matches)}")
+          print(matches[0])
+          ')
+          echo "SIMULATOR_ID=$simulator_id" >> "$GITHUB_ENV"
+          boot_status=$(xcrun simctl bootstatus "$simulator_id" -b)
+          printf '%s\n' "$boot_status"
+          if [[ "$boot_status" == *"Data Migration Failed"* ]]; then
+            echo "Simulator data migration failed" >&2
+            exit 1
+          fi
+
       - name: Run UI tests
         run: |
           xcodebuild test \
           -project "MedTracker.xcodeproj" \
           -scheme "MedTracker" \
-          -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.2' \
+          -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
           -derivedDataPath build \
           CODE_SIGNING_ALLOWED=NO
 
