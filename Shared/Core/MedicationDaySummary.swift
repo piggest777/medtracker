@@ -25,3 +25,8 @@ struct MedicationDaySummary: Equatable {
         scheduledCount > 0 && takenCount == scheduledCount
     }
 }
+
+struct MedicationDayPosition {
+    let date: Date
+    let summary: MedicationDaySummary?
+}

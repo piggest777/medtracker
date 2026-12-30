@@ -46,4 +46,55 @@ enum HistorySummary {
             return summary
         }
     }
+
+    static func lastSevenDays(
+        now: Date,
+        calendar: Calendar = .current
+    ) throws -> [Date] {
+
+        let today = calendar.startOfDay(for: now)
+        var dates = [Date]()
+
+        for offset in -6...0  {
+            guard let date = calendar.date(
+                byAdding: .day,
+                value: offset,
+                to: today
+            ) else {
+                throw CalendarError.invalidDate
+            }
+
+            dates.append(calendar.startOfDay(for: date))
+        }
+        return dates
+    }
+
+    static func positions(
+        for medicationID: UUID,
+        occurrences: [DoseOccurrence],
+        now: Date,
+        calendar: Calendar = .current
+    ) throws -> [MedicationDayPosition] {
+
+        let dates = try lastSevenDays(now: now, calendar: calendar)
+        let summaries = summarize(occurrences)
+
+        return dates.map {
+            let dayKey = DoseEngine.dayKey($0, calendar: calendar)
+
+            let summary = summaries.first { summary in
+                summary.medicationID == medicationID && summary.day == dayKey
+            }
+
+            return MedicationDayPosition(
+                date: $0,
+                summary: summary
+            )
+        }
+    }
+}
+
+
+enum CalendarError: Error {
+    case invalidDate
 }
